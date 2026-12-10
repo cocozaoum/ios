@@ -482,7 +482,12 @@ int main(int argc, char **argv) {
          (the bar's face growing in, 2026-11-20). The rate learned from the frames (120, 90, 60 or 30 a second); the
          difference from the real time carried to the next frames, so nothing drifts and a late frame still catches up */
       { static float avg = 1 / 60.0f, rest; avg += (dt - avg) * 0.05f; static const float P[4] = { 1 / 120.0f, 1 / 90.0f, 1 / 60.0f, 1 / 30.0f }; float p = P[0];
-        for (int i = 1; i < 4; i++) if (fabsf(avg - P[i]) < fabsf(avg - p)) p = P[i];
+                for (int i = 1; i < 4; i++) if (fabsf(avg - P[i]) < fabsf(avg - p)) p = P[i];
+        /* the chosen period holds until the frames point at another one for 5 in a row: at a boundary the average wavered and the period flipped every frame, every dt-driven motion stepping unevenly */
+        static float curP = 1 / 60.0f, pendP = 1 / 60.0f; static int pendN = 0;
+        if (p == curP) { pendN = 0; pendP = curP; } else if (p == pendP) { if (++pendN >= 5) { curP = p; pendN = 0; } } else { pendP = p; pendN = 1; }
+        p = curP;
+       
         float r = rest + dt; int n = (int)(r / p + 0.25f); if (n < 1) n = 1; if (n > 6) n = 6; float out = n * p; rest = r - out; if (rest > 2 * p) rest = 2 * p; if (rest < -2 * p) rest = -2 * p;
         static int raw = -1; if (raw < 0) raw = getenv("SB_RAWDT") != NULL; /* (read once) */
         if (!raw) dt = out; } }
