@@ -597,9 +597,9 @@ void ph_glass(float x, float y, float w, float h, float r, uint32_t tint) { lgla
 void ph_glass_grab(void) { glass_grab(0); }
 /* the page under the cards, when it is only the page's slow glows (Settings at rest): blurred into its own copy a few
    times a second, not every frame (a copy of the screen and six blur passes, ~6 ms: Settings ran at 30 a second).
-   fresh: something under the cards moves now (a page sliding in or out): blurred this frame */
-void ph_glass_grab_page(int fresh) { extern int gfx_in_target(void); if (phGhost || gfx_in_target()) return; double now = app_now();
-  if (fresh || !pgOk || now - pgAt > 0.12 || pgH != SB_H) { gb = gbP; glass_grab(0); gb = gbA; pgOk = glassOk == 1; pgAt = now; pgTop = glassTop; pgH = glassH; }
+   fresh: something under the cards moves now (a page sliding in or out): blurred at most every 0.12 s while it moves (a 0.32 s slide: ~3 grabs, not ~30), the copy staying fresh enough for the cards */
+void ph_glass_grab_page(int fresh) { extern int gfx_in_target(void); if (phGhost || gfx_in_target()) return; double now = app_now(); (void)fresh; /* fresh asks for a grab; the 0.12 s throttle decides when one happens */
+  if (!pgOk || pgH != SB_H || now - pgAt > 0.12) { gb = gbP; glass_grab(0); gb = gbA; pgOk = glassOk == 1; pgAt = now; pgTop = glassTop; pgH = glassH; }
   if (pgOk) { glassTop = pgTop; glassH = pgH; glassOk = 3; } }
 /* the page under a menu that opened over it: blurred while it opens, then kept as it was (refreshed under a still
    menu, what moved behind showed through the frost as a flicker) */
