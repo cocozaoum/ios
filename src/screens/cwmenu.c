@@ -39,21 +39,21 @@
 enum { A_STREAMS, A_PLAY, A_RESTART, A_DETAILS, A_WATCHED, A_TRAILER, A_SIMILAR, A_REVIEWS, A_LIB, A_DISMISS, A_PIN, A_FORGET, A_CHSTREAMS, A_EDITHOME, A_MARK };
 static struct {
   int open, closing, idx, n; int acts[12]; char labels[12][96]; const char *icons[12]; int mk; /* mk: the mark under the focus on the marks' row (0 Love, 1 Like, 2 Not for me) */ Item it; char kind[32], sub[400];
-  Tween x, op; /* the panel's slide and fade: an even ease-out (the quick-tween curve put it all in the first two frames) */ Tween out, grow; double openAt; SGlass glass; FPill pill; Nudge nudge; float h, titleLines;
+  Tween x, op; /* the panel's slide and fade: an even ease-out (the quick-tween curve put it all in the first two frames) */ Tween out, grow; float openT; /* the menu's own open time, on the same clamped clock as its tweens (never the wall clock) */ SGlass glass; FPill pill; Nudge nudge; float h, titleLines;
   float from[5]; /* the card that was held, as it sat on screen: Reviews grows out of it */
   Screen *under; /* the overlay it opened over (All channels): it has the keys again when the menu closes */
 } M;
-static void close(void) { if (!M.open) return; M.open = 0; M.closing = 1; app_occluder_drop(); if (app_overlay) app_overlay = M.under; M.under = NULL; tween_set(&M.out, M.op.v); tween_to(&M.out, 0, 0.18f, EASE_IN_OUT); tween_to(&M.x, 28, 0.2f, EASE_CSS_EASEOUT); }
+static void close(void) { if (!M.open) return; M.open = 0; M.closing = 1; app_occluder_drop(); if (app_overlay) app_overlay = M.under; M.under = NULL; tween_set(&M.out, M.op.v); tween_to(&M.out, 0, 0.2f, EASE_CSS_EASEOUT); tween_to(&M.x, 28, 0.26f, EASE_CSS_EASEOUT); } /* closing mirrors opening (op 0.2 s, x 0.26 s, the same ease-out): the same motion both ways */
 static void add(int a, const char *icon, const char *label) { if (M.n >= 12) return; M.acts[M.n] = a; M.icons[M.n] = icon; snprintf(M.labels[M.n], sizeof M.labels[M.n], "%s", label); M.n++; }
 static void on_meta_toggle(cJSON *m, void *ud) { (void)ud; Item it = M.it; lib_toggle_watched(&it, js_arr(m, "videos")); app_refresh_boards(); if (SCR == SCR_DETAIL) detail_refresh_watched(); }
 /* what an action did, said on the title's own card: a glass chip over it ("Added to Library", "Marked as watched");
    adding, it then folds into its icon, which flies up to the Library tab in one eased arc (a faint trail behind it)
    and lights it as it lands; watched, it folds into the card's check, which pops in; a removal: the icon comes down
    from the tab and opens into the chip, which fades. About a second, all of it: quick, never abrupt */
-static struct { int kind; double t0; float px, py; char text[96]; const char *icon; int landed; char poster[512]; float lx, ly, vx, vy; } FX; /* poster: the title's, carried in the bubble; lx..vy its last place and speed */ /* kind: 1 added, 2 removed, 3 watched, 4 unwatched */
+static struct { int kind; float t; /* the flight's own elapsed time, on the menu's clamped clock (never the wall clock: a slow frame made the bubble jump along its arc) */ float px, py; char text[96]; const char *icon; int landed; char poster[512]; float lx, ly, vx, vy; } FX; /* poster: the title's, carried in the bubble; lx..vy its last place and speed */ /* kind: 1 added, 2 removed, 3 watched, 4 unwatched */
 static void fx_start(int kind, const char *icon, const char *text) {
   float x = SB_W / 2, y = SB_H / 2; Screen *sc = screens[SCR]; if (!(sc && sc->origin && sc->origin(&x, &y))) { x = SB_W / 2; y = SB_H / 2; }
-  FX.kind = kind; FX.t0 = app_now(); FX.px = x; FX.py = y; FX.icon = icon; FX.landed = 0; snprintf(FX.text, sizeof FX.text, "%s", text); FX.poster[0] = 0; FX.lx = x; FX.ly = y; FX.vx = FX.vy = 0;
+  FX.kind = kind; FX.t = 0; FX.px = x; FX.py = y; FX.icon = icon; FX.landed = 0; snprintf(FX.text, sizeof FX.text, "%s", text); FX.poster[0] = 0; FX.lx = x; FX.ly = y; FX.vx = FX.vy = 0;
 }
 static float fx_e(float u) { u = u < 0 ? 0 : u > 1 ? 1 : u; return u * u * (3 - 2 * u); }
 static float fx_c(float u) { return ease_apply(EASE_STD, u < 0 ? 0 : u > 1 ? 1 : u); } /* the flights: away softly, in softly */
@@ -113,7 +113,7 @@ static void fx_tab(float r, float j) {
   gfx_opacity_pop(); gfx_scale_pop();
 }
 static void fx_draw(void) {
-  if (!FX.kind) return; float t = (float)(app_now() - FX.t0);
+  if (!FX.kind) return; float t = FX.t;
   if (t > (FX.kind == 1 ? 1.45f : FX.kind == 2 ? 1.25f : 1.0f)) { FX.kind = 0; return; } /* (added: the tab has settled by then) */
   float lx = topNav.chipX[NAV_LIB], lw = topNav.chipW[NAV_LIB];
   if (FX.kind == 2) { /* removed: its icon leaves the Library tab and comes down to the card, where it opens into the chip */
@@ -174,7 +174,9 @@ static int key(int k) {
 }
 static float items_y(void) { return 40 + 30 + 6 + M.titleLines * 46 + (M.sub[0] ? 4 + text_line_height(24) : 0) + 26; }
 static void tick(float dt) {
-  tween_tick(&M.x, dt > 0.034f ? 0.034f : dt); tween_tick(&M.op, dt > 0.034f ? 0.034f : dt); tween_tick(&M.out, dt); tween_tick(&M.grow, dt > 0.034f ? 0.034f : dt); if (M.closing && !M.out.on) M.closing = 0;
+  float cdt = dt > 0.034f ? 0.034f : dt; /* one clock: the card, its options and its bubble all run on this same clamped frame time */
+  tween_tick(&M.x, cdt); tween_tick(&M.op, cdt); tween_tick(&M.out, cdt); tween_tick(&M.grow, cdt); if (M.closing && !M.out.on) M.closing = 0;
+  if (M.open) M.openT += cdt; if (FX.kind) FX.t += cdt;
   nudge_tick(&M.nudge, dt); fpill_tick(&M.pill, dt); sglass_tick(&M.glass, dt);
   if (M.open) fpill_to(&M.pill, 0, M.idx * (IH + 4), CW - 2 * PX, IH, GLIDE_DUR);
 }
@@ -203,7 +205,7 @@ static void draw_menu(void) {
   if (M.sub[0]) { y += 4; text_draw(M.sub, lx, y, 24, 400, WHITE_A(199), 0, W, al); y += text_line_height(24); }
   y += 26;
   gfx_offset_push(x0 + nudge_x(&M.nudge), y + nudge_y(&M.nudge)); fpill_draw(&M.pill, 16, 0.97f); gfx_offset_pop();
-  float since = (float)(app_now() - M.openAt);
+  float since = M.openT;
   for (int i = 0; i < M.n; i++) { int f = i == M.idx; float iy = y + i * (IH + 4), nx = f ? nudge_x(&M.nudge) : 0, ny = f ? nudge_y(&M.nudge) : 0;
     /* the options rise in one after another as the card opens */
     float d = i == 0 ? 0 : (i < 5 ? i : 4) * 0.025f, k = ease_quint((since - d) / 0.22f), ia = M.open ? k : 1, iy2 = M.open ? 10 * (1 - k) : 0;
@@ -233,7 +235,7 @@ static Screen menu = { NULL, NULL, key, tick, draw, NULL, NULL, NULL };
    Reviews, Home Studio); sel the option lit (gliding between two), press 0..1 OK going down on it, a its opacity.
    The menu itself is left as it was */
 void cwmenu_picture(const Item *it, float sel, float press, int inLib, float a) {
-  if (a <= 0.004f || !it) return; static __typeof__(M) keep; keep = M; int hn = hit_count(); double now = app_now();
+  if (a <= 0.004f || !it) return; static __typeof__(M) keep; keep = M; int hn = hit_count();
   memset(&M, 0, sizeof M); M.it = *it; M.open = 1; M.idx = (int)(sel + 0.5f);
   snprintf(M.kind, sizeof M.kind, "%s", T(!strcmp(it->type, "series") ? "Series" : "Movie"));
   add(A_PLAY, "play", T(it->cw ? "Resume" : "Play")); add(A_LIB, inLib ? "minus" : "plus", T(inLib ? "Remove from Library" : "Add to Library")); add(A_DETAILS, "info", T("Details"));
@@ -241,7 +243,7 @@ void cwmenu_picture(const Item *it, float sel, float press, int inLib, float a) 
   if (home_edit_available()) add(A_EDITHOME, "pf_edit", T(home_rows_only() ? "Arrange rows" : "Home Studio"));
   if (M.idx >= M.n) M.idx = M.n - 1; if (sel > M.n - 1) sel = (float)(M.n - 1);
   M.titleLines = (float)text_wrap_count(it->name, CW - 2 * PX, 2, 38, 700, -0.5f); if (M.titleLines < 1) M.titleLines = 1; M.h = items_y() + M.n * (IH + 4) + 30;
-  tween_set(&M.op, a); tween_set(&M.grow, 1); M.openAt = now - 5;
+  tween_set(&M.op, a); tween_set(&M.grow, 1); M.openT = 5.0f; /* a still picture of the menu: its options fully in, as if opened long ago */
   qt_set(&M.pill.x, 0); qt_set(&M.pill.y, sel * (IH + 4)); qt_set(&M.pill.w, CW - 2 * PX); qt_set(&M.pill.h, IH); M.pill.shown = 1; tween_set(&M.pill.a, 1);
   if (press > 0.001f) { M.pill.pressing = 1; M.pill.pt = 0.09f * (press < 1 ? press : 1); }
   draw_menu(); hit_trim(hn); M = keep; }
@@ -286,7 +288,7 @@ laid:
   M.titleLines = (float)text_wrap_count(it->name, CW - 2 * PX, 2, 38, 700, -0.5f); if (M.titleLines < 1) M.titleLines = 1;
   M.h = items_y() + M.n * (IH + 4) + 30; /* as tall as its options */
   /* from closed: it slides in once with its glass baked (the card's own part of the page); reopened mid-close: it turns back */
-  if (cur < 0.01f) { tween_set(&M.op, 0); tween_set(&M.x, 40); tween_set(&M.grow, 0); fpill_snap(&M.pill); Uint32 b0 = SDL_GetTicks(); sglass_bake(&M.glass, card_x(), SB_H / 2 - M.h / 2, CW, M.h); M.openAt = app_now() + (SDL_GetTicks() - b0) / 1000.0 + 0.016; } /* the options start once the glass is made */
-  else { tween_set(&M.op, cur); M.openAt = app_now() - 1; }
+  if (cur < 0.01f) { tween_set(&M.op, 0); tween_set(&M.x, 40); tween_set(&M.grow, 0); fpill_snap(&M.pill); sglass_bake(&M.glass, card_x(), SB_H / 2 - M.h / 2, CW, M.h); M.openT = 0; } /* the options start from the first frame after the glass is made, on the menu's own clock */ /* the options start once the glass is made */
+  else { tween_set(&M.op, cur); M.openT = 1.0f; } /* reopened mid-close: its options already in */
   tween_to(&M.op, 1, 0.2f, EASE_CSS_EASEOUT); tween_to(&M.x, 0, 0.26f, EASE_CSS_EASEOUT); tween_to(&M.grow, 1, 0.26f, EASE_CSS_EASEOUT); /* slides and grows into place, softly */
 }
