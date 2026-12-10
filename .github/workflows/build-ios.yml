@@ -1,0 +1,83 @@
+# Builds the iPhone and iPad app on GitHub's virtual Mac (no physical Mac needed):
+#   push to fix/120hz-glass-clock, or Actions -> Build iOS IPA -> Run workflow
+# The IPA (unsigned, install with AltStore / SideStore / Sideloadly) is uploaded
+# as the `stremio-origin-ios` artifact. First run is slow: it compiles SDL2,
+# mbedTLS and curl from source and downloads MobileVLCKit; later runs reuse the
+# cache in ~/origin-build/ios. Only sdl/mbedtls/curl are built here (no torrent
+# engine, downloader or seek previews); the app links without them.
+# Optional: set the TMDB_API_KEY repository secret and the build embeds it
+# (without it the build still works, but TMDB enrichment has no key).
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/120hz-glass-clock]
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache origin-build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/origin-build/ios/deps
+            ~/origin-build/ios/vlckit
+          key: ios-deps-v1-${{ hashFiles('tools/ios/build-deps.sh', 'tools/ios/build.sh') }}
+          restore-keys: |
+            ios-deps-v1-
+
+      - name: Dependency sources
+        run: |
+          set -euo pipefail
+          mkdir -p ~/origin-build/src ~/origin-build/mac ~/origin-build/ios
+          cd ~/origin-build/src
+          [ -f mbedtls-3.6.2.tar.bz2 ] || curl -fsSL -o mbedtls-3.6.2.tar.bz2 https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2
+          [ -f curl-8.11.1.tar.xz ] || curl -fsSL -o curl-8.11.1.tar.xz https://curl.se/download/curl-8.11.1.tar.xz
+          cd ~/origin-build/mac
+          [ -d SDL2-2.30.12 ] || { curl -fsSL -o SDL2-2.30.12.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-2.30.12/SDL2-2.30.12.tar.gz; tar xzf SDL2-2.30.12.tar.gz; }
+
+      - name: VLCKit
+        run: |
+          set -euo pipefail
+          # MobileVLCKit via CocoaPods (preinstalled on the runner); the build
+          # scripts expect it at ~/origin-build/ios/vlckit/MobileVLCKit-binary
+          if [ ! -d ~/origin-build/ios/vlckit/MobileVLCKit-binary/MobileVLCKit.xcframework ]; then
+            mkdir -p /tmp/vlcpod && cd /tmp/vlcpod
+            printf "platform :ios, '15.0'\ntarget 'vlc' do\n  pod 'MobileVLCKit', '3.6.0'\nend\n" > Podfile
+            pod install --silent
+            XC=$(find Pods -maxdepth 3 -name MobileVLCKit.xcframework | head -1)
+            [ -n "$XC" ] || { echo "MobileVLCKit.xcframework not found under Pods:"; find Pods -maxdepth 3 | head -30; exit 1; }
+            mkdir -p ~/origin-build/ios/vlckit/MobileVLCKit-binary
+            cp -R "$XC" ~/origin-build/ios/vlckit/MobileVLCKit-binary/
+          fi
+          ls ~/origin-build/ios/vlckit/MobileVLCKit-binary/MobileVLCKit.xcframework
+
+      - name: Keys (optional)
+        if: env.TMDB_API_KEY != ''
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: printf 'TMDB_API_KEY=%s\n' "$TMDB_API_KEY" > ~/origin-build/keys.env
+
+      - name: Build dependencies
+        run: |
+          export IOS_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          tools/ios/build-deps.sh sdl mbedtls curl
+
+      - name: Build app
+        run: |
+          export IOS_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          tools/ios/build.sh
+
+      - name: Package IPA
+        run: tools/ios/ipa.sh
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: stremio-origin-ios
+          path: dist/*.ipa
