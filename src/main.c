@@ -486,8 +486,7 @@ int main(int argc, char **argv) {
         /* the chosen period holds until the frames point at another one for 5 in a row: at a boundary the average wavered and the period flipped every frame, every dt-driven motion stepping unevenly */
         static float curP = 1 / 60.0f, pendP = 1 / 60.0f; static int pendN = 0;
         if (p == curP) { pendN = 0; pendP = curP; } else if (p == pendP) { if (++pendN >= 5) { curP = p; pendN = 0; } } else { pendP = p; pendN = 1; }
-        p = curP;
-       
+        p = curP;       
         float r = rest + dt; int n = (int)(r / p + 0.25f); if (n < 1) n = 1; if (n > 6) n = 6; float out = n * p; rest = r - out; if (rest > 2 * p) rest = 2 * p; if (rest < -2 * p) rest = -2 * p;
         static int raw = -1; if (raw < 0) raw = getenv("SB_RAWDT") != NULL; /* (read once) */
         if (!raw) dt = out; } }
