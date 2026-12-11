@@ -145,6 +145,7 @@ void phone_out(void (*draw)(void), float k) {
    hold, the next page, a row that moved in): the pressed thing is the smallest box asking while the finger is down,
    and only that same box fades after the lift */
 static SbRect pressR, pressNow; static int pressFrame = -1; static double dragFadeAt; static int dragFadeOn; /* (a press that became a drag or a held slide: its light fades as after a lift, never gone at once) */ static int frameNo; unsigned app_frame_no(void) { return (unsigned)frameNo; }
+static int moveFrame = -100; /* the last frame any scroller moved (scroll_tick): the glass's backdrop is changing under it */
 void ph_press_cancel(void) { pressStale = 1; relAt = -10; pressR.w = 0; } /* new things under a finger still down: none of them pressed */
 float press_k(float x, float y, float w, float h) { scr_rect(&x, &y, &w, &h);
   if (F.down && !F.drag && !pressStale && !under_bar(x, y, h) && inside(F.x0, F.y0, x, y, w, h)) {
@@ -217,6 +218,7 @@ static void finger_in(const SDL_Event *e) { { extern void app_touch(void); app_t
 void scroll_to(Scroll *s, float to) { s->vel = 0; if (fabsf(s->pos - to) <= 0.5f) { s->pos = to; s->toTop = 0; return; } s->toTop = 1; s->from = s->pos; s->to = to; s->at = app_now(); }
 void scroll_top(Scroll *s) { scroll_to(s, 0); }
 void scroll_tick(Scroll *s) { if (phGhost) return; float dt = phDt;
+  if (s->drag || s->toTop || s->wq != 0 || fabsf(s->vel) > 8) moveFrame = frameNo; /* its content is on the move: the glass over it re-grabs (backdrop_moving) */
   if (s->max < 0) s->max = 0; if (s->drag) { s->toTop = 0; return; } /* (a finger takes it from there) */
   if (s->wq != 0) { float st = fabsf(s->wq) < 0.5f ? s->wq : s->wq * (1 - expf(-dt * 20)); s->pos += st; s->wq -= st; s->toTop = 0; s->vel = 0; if (s->pos < 0) { s->pos = 0; s->wq = 0; } if (s->pos > s->max) { s->pos = s->max; s->wq = 0; } return; } /* a wheel or two fingers on a trackpad: eased in (a mouse's notch glides, never jumps) */
   if (s->wAt > 0 && app_now() - s->wAt > 0.07) { if (s->wn >= 4 && fabsf(s->wv) > 900) s->vel = s->wv * 0.8f; s->wAt = 0; s->wn = 0; s->wv = 0; } /* fingers lifted off a trackpad still moving (a system with no glide of its own): the phone's glide carries on */
@@ -421,8 +423,8 @@ static float top_room(void) { if (!ph_tablet() || SCR == SCR_LOGIN || !app_splas
    tint, a bright rim, light from the top and a soft shadow, so what scrolls under the bar shows through it. */
 static int needGm; /* the next grab is for liquid glass (the bar, a bubble): its sharp backdrop too (full size, heavy: only then) */
 static GLuint grabTex, picTex; static int grabW, grabH; static GfxTarget gmA[2], gmS[2], *gm = gmA; static int gmOk; /* gm: the page under the bar lightly blurred (the liquid glass's backdrop, 6 px) */ /* picTex: the player's glass (glassOk 2) */ static GfxTarget gbA[2], gbP[2], gbS[2], *gb = gbA; static float sgTop, sgH, sgY = -1; static double sgAt = -9; static int sgOk; /* gbS: the page under a sheet at rest, blurred and kept (as Settings' gbP) */ static float pgTop, pgH; static double pgAt = -9; static int pgOk; /* gbP: the page under Settings' cards, blurred and kept (gb points at it while it is made) */ static float glassTop, glassH; static int glassOk;
-static GfxTarget gbT[2], gmT[2]; static float tgTop, tgH, tgBandH, tgW; static double tgAt = -9; static int tgOk, tgSeenFrame = -100; /* gbT/gmT: the top strip's own copy, kept like Settings' gbP (the bar overwrites gbA/gmA after the pills are drawn, so a throttled top needs buffers of its own) */
-static double barAt = -9; static float barT = 1e9f, barB = -1e9f; static int barSeenFrame = -100; /* the bar band's last grab, at file scope so the budget below can see when it is due */
+static GfxTarget gbT[2], gmT[2]; static float tgTop, tgH, tgBandH, tgW; static double tgAt = -9; static int tgOk, tgSeenFrame = -100; static Scr tgScr = (Scr)-1; /* gbT/gmT: the top strip's own copy, kept like Settings' gbP (the bar overwrites gbA/gmA after the pills are drawn, so a throttled top needs buffers of its own) */
+static double barAt = -9; static float barT = 1e9f, barB = -1e9f; static int barSeenFrame = -100; static Scr barScr = (Scr)-1; /* the bar band's last grab, at file scope so the budget below can see when it is due */
 static int grabFrame = -1; /* the frame that last paid for a glass grab (copy and blur chains) */
 /* one glass grab a frame, across the bar band, the top strip and the page: below ~33 a second every 0.03 s throttle
    fires every frame, and three copies with their blur chains in one frame kept Settings at 19-25 fps, each slow frame
@@ -430,9 +432,23 @@ static int grabFrame = -1; /* the frame that last paid for a glass grab (copy an
    higher one is due later in the same frame (bar, then top, then page); a grab that loses reuses its kept copy and
    stays due (its time is not stamped). A first grab, with no copy kept yet, always goes. frameNo (phone_tick, once
    a frame before drawing) is the boundary: no reset to forget */
+/* is what sits under the glass changing? a scroller moving (moveFrame, scroll_tick), a finger down, a tab or back
+   swipe, a bubble flying, a sheet rising or going, the keyboard moving, or a page just entered (its 0.35 s slide
+   and fade). At rest none of it moves, and the kept copy is the backdrop still: re-grabbing it every 0.03 s made
+   every third or fourth frame pay a copy and its blurs and miss the 8.3 ms slot, capping even an empty page near
+   90 fps on a 120 Hz phone. Moving: re-grab at most every 0.03 s as before. At rest: only a slow refresh, for the
+   ambient glows drifting and posters fading in under the glass */
+static int backdrop_moving(void) { static Scr seenScr = (Scr)-1; static double scrAt = -9; static float kbWas; double now = app_now();
+  if (SCR != seenScr) { seenScr = SCR; scrAt = now; }
+  if (fabsf(KB_H - kbWas) > 0.5f) { kbWas = KB_H; return 1; }
+  return frameNo - moveFrame <= 2 || F.down || tabGoing || fabsf(tabT.v) > 0.5f || backGoing || backT.v > 0.001f || flyT.on
+      || ((sheet || closing) && sheetA.v > 0.001f && sheetA.v < 0.999f) || now - scrAt < 0.4; }
+int ph_content_moving(void) { return backdrop_moving(); } /* (img.c: uploads take less of the frame while anything moves) */
+static int bar_due(double now) { return barAt < 0 || SCR != barScr || now - barAt > (backdrop_moving() ? 0.03 : 0.5); }
+static int top_due(double now) { return !tgOk || SCR != tgScr || now - tgAt > (backdrop_moving() ? 0.03 : 0.5); }
 static int grab_claim(int prio, int haveCache) { if (!haveCache) { grabFrame = frameNo; return 1; } if (grabFrame == frameNo) return 0; double now = app_now();
-  if (prio > 0 && frameNo - barSeenFrame <= 1 && barAt >= 0 && now - barAt > 0.03) return 0; /* the bar is due when its turn comes */
-  if (prio > 1 && frameNo - tgSeenFrame <= 1 && tgOk && now - tgAt > 0.03) return 0; /* the top strip is due when its turn comes */
+  if (prio > 0 && frameNo - barSeenFrame <= 1 && bar_due(now)) return 0; /* the bar is due when its turn comes */
+  if (prio > 1 && frameNo - tgSeenFrame <= 1 && top_due(now)) return 0; /* the top strip is due when its turn comes */
   grabFrame = frameNo; return 1; }
 static void glass_band(float top, float bottom);
 static void glass_grab(float top) { int c = colOn; col_off(); glass_band(top, SB_H); if (c) col_on(); } /* (the whole screen, a column on or not) */
@@ -467,18 +483,18 @@ static void glass_band_(float top, float bottom) {
   int bw = W / 4 > 4 ? W / 4 : 4, bh = H / 4 > 4 ? H / 4 : 4; /* (a quarter of the screen's pixels: smooth under the glass, no blocks) */
   for (int i = 0; i < 2; i++) { if (gb[i].fbo && (gb[i].w != bw || gb[i].h != bh)) gfx_target_free(&gb[i]); if (!gb[i].fbo && !gfx_target_create(&gb[i], bw, bh)) return; }
   gfx_target_begin(&gb[0], 0xff000000u); gfx_image(srcTex, 0, 0, SB_W, bh * SB_W / bw, 0, WHITE_A(255), su0, sv0, su1, sv1); gfx_target_end();
-  static const float spread[8] = { 1.0f, 1.4f, 1.8f, 2.2f, 2.6f, 3.0f, 3.0f, 3.0f }; /* (the same softness as three wide steps (2, 3.6, 5.2), made of small ones: a 9-tap pass with taps more than ~3 texels apart leaves lines and steps in the glass) */
-  for (int i = 0; i < 8; i++) { gfx_blur_pass(&gb[1], gb[0].tex, bw, bh, 0, spread[i]); gfx_blur_pass(&gb[0], gb[1].tex, bw, bh, 1, spread[i]); }
+  static const float spread[4] = { 1.8f, 2.4f, 3.0f, 3.0f }; /* (four pairs, no step past the ~3 texels where a 9-tap pass leaves lines: eight pairs were half the grab's passes for a softness the glass barely shows; this backdrop is a touch less soft) */
+  for (int i = 0; i < 4; i++) { gfx_blur_pass(&gb[1], gb[0].tex, bw, bh, 0, spread[i]); gfx_blur_pass(&gb[0], gb[1].tex, bw, bh, 1, spread[i]); }
   Uint64 tqB = SDL_GetPerformanceCounter(); /* (iOS: the glass's parts timed, see below) */
 #ifdef SB_IOS
   { extern double ph_glass_a; ph_glass_a += (double)(tqB - tqA) * 1000.0 / (double)SDL_GetPerformanceFrequency(); }
 #endif
   gmOk = 0; if (needGm && gmLight) { needGm = 0; gmLight = 0; int mw = W / 2 > 4 ? W / 2 : 4, mh = H / 2 > 4 ? H / 2 : 4; gmOk = 1; /* (the top's strip: the bar's own pixels, two pass pairs at the bar's step (its backdrop a touch crisper, never softer), the strip as short as its pills) */ /* (the top's strip, under its pills: half the pixels, two passes; a full copy of its own every frame cost the scroll its top rate) */
     for (int i = 0; i < 2; i++) { if (gm[i].fbo && (gm[i].w != mw || gm[i].h != mh)) gfx_target_free(&gm[i]); if (!gm[i].fbo && !gfx_target_create(&gm[i], mw, mh)) gmOk = 0; }
-    if (gmOk) { gfx_target_begin(&gm[0], 0xff000000u); gfx_image(srcTex, 0, 0, SB_W, mh * SB_W / mw, 0, WHITE_A(255), su0, sv0, su1, sv1); gfx_target_end(); float sp0 = 6.0f * 1.75f * sc / 1.7f / 2.0f / 2.0f; int np = (int)ceilf(2 * sp0 * sp0 / 6.25f); if (np < 2) np = 2; if (np > 9) np = 9; float sp = sqrtf(2 * sp0 * sp0 / np); /* (half the pixels: the same blur as two wide passes, as np passes of at most ~2.5 texels: no lines) */
+    if (gmOk) { gfx_target_begin(&gm[0], 0xff000000u); gfx_image(srcTex, 0, 0, SB_W, mh * SB_W / mw, 0, WHITE_A(255), su0, sv0, su1, sv1); gfx_target_end(); float sp0 = 6.0f * 1.75f * sc / 1.7f / 2.0f / 2.0f; int np = (int)ceilf(2 * sp0 * sp0 / 9.0f); if (np < 2) np = 2; if (np > 6) np = 6; /* (steps up to ~3 texels, as the small blur's: the same softness in fewer pairs) */ float sp = sqrtf(2 * sp0 * sp0 / np); /* (half the pixels: the same blur as two wide passes, as np passes of at most ~2.5 texels: no lines) */
       for (int k = 0; k < np; k++) { gfx_blur_pass(&gm[1], gm[0].tex, mw, mh, 0, sp); gfx_blur_pass(&gm[0], gm[1].tex, mw, mh, 1, sp); } } }
   else if (needGm) { needGm = 0; int mw = W / 2 > 4 ? W / 2 : 4, mh = H / 2 > 4 ? H / 2 : 4; gmOk = 1; /* (two pass pairs, as the top's strip: every pill's glass the same) */ /* at the screen's own resolution: no texel ever shows through the glass */ for (int i = 0; i < 2; i++) { if (gm[i].fbo && (gm[i].w != mw || gm[i].h != mh)) gfx_target_free(&gm[i]); if (!gm[i].fbo && !gfx_target_create(&gm[i], mw, mh)) gmOk = 0; }
-    if (gmOk) { gfx_target_begin(&gm[0], 0xff000000u); gfx_image(srcTex, 0, 0, SB_W, mh * SB_W / mw, 0, WHITE_A(255), su0, sv0, su1, sv1); gfx_target_end(); float sp0 = 6.0f * 1.75f * sc / 1.7f / 2.0f / 2.0f; int np = (int)ceilf(2 * sp0 * sp0 / 6.25f); if (np < 2) np = 2; if (np > 9) np = 9; float sp = sqrtf(2 * sp0 * sp0 / np); /* (half the pixels: the same blur as two wide passes, as np passes of at most ~2.5 texels: no lines) */ /* (the library's 6 px in screen pixels, over four passes: a 9-tap pass is about 1.7 of its steps wide; four of them smooth out its taps) */
+    if (gmOk) { gfx_target_begin(&gm[0], 0xff000000u); gfx_image(srcTex, 0, 0, SB_W, mh * SB_W / mw, 0, WHITE_A(255), su0, sv0, su1, sv1); gfx_target_end(); float sp0 = 6.0f * 1.75f * sc / 1.7f / 2.0f / 2.0f; int np = (int)ceilf(2 * sp0 * sp0 / 9.0f); if (np < 2) np = 2; if (np > 6) np = 6; /* (steps up to ~3 texels, as the small blur's: the same softness in fewer pairs) */ float sp = sqrtf(2 * sp0 * sp0 / np); /* (half the pixels: the same blur as two wide passes, as np passes of at most ~2.5 texels: no lines) */ /* (the library's 6 px in screen pixels, over four passes: a 9-tap pass is about 1.7 of its steps wide; four of them smooth out its taps) */
       for (int k = 0; k < np; k++) { gfx_blur_pass(&gm[1], gm[0].tex, mw, mh, 0, sp); gfx_blur_pass(&gm[0], gm[1].tex, mw, mh, 1, sp); } } }
   glassTop = top; glassH = bottom - top; glassOk = 1;
 #ifdef SB_IOS
@@ -755,7 +771,7 @@ static void bar_draw_in(void) {
   needGm = 1; { /* the bar's glass, like Settings' and the sheets': a copy a few times a second, not every frame (the band's copy and blurs every frame cost the scroll its rate); at most every 0.03 s, and at once when the band itself moves (the mini player, the row of choices, a bubble flying) */
     double now = app_now();
     float t = tb ? 0 : (flyT.on ? 0 : cy - r - 24 - 72 - phMiniH - 24), b = tb ? (flyT.on ? SB_H : cy + r + 14 + 72 + phMiniH + 24) : SB_H;
-    if ((barAt < 0 || now - barAt > 0.03 || t != barT || b != barB) && grab_claim(0, barAt >= 0)) { gb = gbA; gm = gmA; if (tb) glass_band(t, b); else glass_grab(t); barAt = now; barT = t; barB = b; } } /* (one grab a frame: deferred, the kept copy shows and the band stays due) */ /* the page under the bar and its row of choices, before anything is drawn over it (a bubble flying: the whole page, for its glass all the way) */
+    if ((bar_due(now) || t != barT || b != barB) && grab_claim(0, barAt >= 0)) { gb = gbA; gm = gmA; if (tb) glass_band(t, b); else glass_grab(t); barAt = now; barT = t; barB = b; barScr = SCR; } } /* (one grab a frame: deferred, the kept copy shows and the band stays due) */ /* the page under the bar and its row of choices, before anything is drawn over it (a bubble flying: the whole page, for its glass all the way) */
   { void pplat_tilt(float *x, float *y); float tx, ty; pplat_tilt(&tx, &ty); static float lx, ly; float wx = tx * 35, wy = ty * 35; lx += (wx - lx) * clampf(phDt * 6, 0, 1); ly += (wy - ly) * clampf(phDt * 6, 0, 1); gfx_liquid_light(lx, ly); } /* the light moves as the phone tilts */
   if (tb) { float hb = fmaxf(cy + r + rowR + phMiniH, INS_T - 10); gfx_rrect_v(0, 0, SB_W, hb, 0, col_alpha(PAGE | 0xff000000u, 0.6f), col_alpha(PAGE | 0xff000000u, 0.38f)); gfx_rrect_v(0, hb, SB_W, 64, 0, col_alpha(PAGE | 0xff000000u, 0.38f), col_alpha(PAGE | 0xff000000u, 0)); } /* (a tablet: the shade reaches under its row of choices and the mini player too, as iPadOS's scroll edge: posters and words no longer show sharp between the pills) */ else gfx_rrect_v(0, cy - 40, SB_W, SB_H - cy + 40, 0, col_alpha(PAGE | 0xff000000u, 0), col_alpha(PAGE | 0xff000000u, 0.5f)); /* a little shade under the bar (over it at the top) */
   /* the row of choices */
@@ -923,7 +939,7 @@ void phone_top_glass(float h, float k) {
      (grabbed every frame, it was the one unthrottled copy left: with the page's and the bar's, Settings paid three
      copies and their blurs a frame). The pills still draw every frame, from the kept copy */
   { extern int gfx_in_target(void); if (!phGhost && !gfx_in_target()) { double now = app_now();
-      if ((!tgOk || h != tgBandH || SB_W != tgW || now - tgAt > 0.03) && grab_claim(1, tgOk)) { gb = gbT; gm = gmT; needGm = 1; gmLight = 1; int c = colOn; col_off(); glass_band(0, h + 104); if (c) col_on(); tgOk = glassOk == 1 && gmOk; tgTop = glassTop; tgH = glassH; tgBandH = h; tgW = SB_W; tgAt = now; }
+      if ((h != tgBandH || SB_W != tgW || top_due(now)) && grab_claim(1, tgOk)) { gb = gbT; gm = gmT; needGm = 1; gmLight = 1; int c = colOn; col_off(); glass_band(0, h + 104); if (c) col_on(); tgOk = glassOk == 1 && gmOk; tgTop = glassTop; tgH = glassH; tgBandH = h; tgW = SB_W; tgAt = now; tgScr = SCR; }
       if (tgOk) { gb = gbT; gm = gmT; glassTop = tgTop; glassH = tgH; glassOk = 1; gmOk = 1; } } } /* (a pane: the whole screen's band, as its glass reads it) */ /* (the strip only as tall as the pills reach; its sharp backdrop light: half the pixels, two passes (the bar's full one here cost 5-8 frames a second)) */
   if (!pplat_top_island()) gfx_rrect_v(0, 0, SB_W, INS_T + 30, 0, BLACK_A((int)(60 * k)), BLACK_A(0)); } /* (no blur drawn on top, the user's call 2026-11-20: a faint shade behind the clock so it reads on any picture) */
 
