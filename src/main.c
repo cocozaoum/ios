@@ -477,19 +477,9 @@ int main(int argc, char **argv) {
          and every animation ran up to twice as fast, a slide becoming a jump); a stalled one moves 50 ms at most */
       static Uint64 pc0; Uint64 pc = SDL_GetPerformanceCounter(); if (pc0) dt = (float)((double)(pc - pc0) / (double)SDL_GetPerformanceFrequency()); pc0 = pc;
       if (dt > 0.05f) dt = 0.05f; if (dt < 0) dt = 0;
-      /* but each step a whole number of the screen's frames: the time is read wherever the frame happened to wait (in the
-         swap one frame, inside a GL call the next), so on time frames measured 2 ms then 12 ms and a motion jerked
-         (the bar's face growing in, 2026-11-20). The rate learned from the frames (120, 90, 60 or 30 a second); the
-         difference from the real time carried to the next frames, so nothing drifts and a late frame still catches up */
-      { static float avg = 1 / 60.0f, rest; avg += (dt - avg) * 0.05f; static const float P[4] = { 1 / 120.0f, 1 / 90.0f, 1 / 60.0f, 1 / 30.0f }; float p = P[0];
-                for (int i = 1; i < 4; i++) if (fabsf(avg - P[i]) < fabsf(avg - p)) p = P[i];
-        /* the chosen period holds until the frames point at another one for 5 in a row: at a boundary the average wavered and the period flipped every frame, every dt-driven motion stepping unevenly */
-        static float curP = 1 / 60.0f, pendP = 1 / 60.0f; static int pendN = 0;
-        if (p == curP) { pendN = 0; pendP = curP; } else if (p == pendP) { if (++pendN >= 5) { curP = p; pendN = 0; } } else { pendP = p; pendN = 1; }
-        p = curP;       
-        float r = rest + dt; int n = (int)(r / p + 0.25f); if (n < 1) n = 1; if (n > 6) n = 6; float out = n * p; rest = r - out; if (rest > 2 * p) rest = 2 * p; if (rest < -2 * p) rest = -2 * p;
-        static int raw = -1; if (raw < 0) raw = getenv("SB_RAWDT") != NULL; /* (read once) */
-        if (!raw) dt = out; } }
+      /* the raw measured time, unsnapped: snapping each step to a whole number of the screen's frames (120/90/60/30,
+         learned by an average, the remainder carried) made motion advance in uneven steps whenever the learned rate
+         sat below the panel's, which read as judder at 120 Hz. SB_RAWDT is now a no-op: raw is the only path */ }
 #else
     { float pp = (float)pace_period() / 1000.0f; if (pp <= 0) pp = 1 / 60.0f; /* motion on the 60 Hz clock: an on-time frame is one period (no millisecond jitter); a slow one moves it 3 periods at most (no jump) */
       if (dt > pp * 0.5f && dt < pp * 1.5f) dt = pp; else if (dt > pp * 3) dt = pp * 3; }
@@ -574,7 +564,14 @@ int main(int argc, char **argv) {
 #endif
       nerds_draw(); if (getenv("SB_FONTCARD")) { extern void player_dev_fontcard(int k); player_dev_fontcard(atoi(getenv("SB_FONTCARD"))); } } }
     Uint32 tB = SDL_GetTicks(); static double accTick, accDraw, accEnd, accPump; accTick += tA - tCpu0; accDraw += tB - tA;
+#ifdef SB_PHONE
+    { /* FORK TEST ONLY (exclude from any upstream PR): the fps overlay, always on, in the phone's own layout
+         (the SB_STATS line below sits at TV coordinates, off a phone's screen); fps is a one-second average */
+      char fs[96]; snprintf(fs, sizeof fs, "%d fps  %d calls  %d quads  %d MB", fps, gfx_draw_calls(), gfx_quads(), img_used_mb());
+      gfx_rrect(SB_W - 356, SB_H - 212, 340, 40, 12, BLACK_A(150)); text_draw(fs, SB_W - 32, SB_H - 192, 24, 600, WHITE_A(230), 0, 0, ALIGN_RIGHT); }
+#else
     if (getenv("SB_STATS")) { char fs[96]; snprintf(fs, sizeof fs, "%d fps  %d calls  %d quads  %d MB", fps, gfx_draw_calls(), gfx_quads(), img_used_mb()); text_draw(fs, 1870, 1030, 22, 500, WHITE_A(120), 0, 0, ALIGN_RIGHT); }
+#endif
     gfx_end();
     Uint32 tC = SDL_GetTicks(); accEnd += tC - tB;
     img_release_unused(0);
