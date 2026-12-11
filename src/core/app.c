@@ -1368,7 +1368,11 @@ static void amb_bake(void) {
   { static int no = -1; if (no < 0) no = getenv("SB_NOAMB") != NULL; if (no) { ambTFresh = 0; return; } } /* (development: measuring) */
   if (!amb_glass_on()) { ambTFresh = 0; return; }
   if (ambTOk < 0) ambTOk = gfx_target_create(&ambT, 384, 216);
-  if (ambTFresh && FRAME % 4 && (ambA.v > 0.999f || ambA.v < 0.001f)) return; /* (while they fade in or out: every frame, the cards' glass follows the fade instead of stepping behind it) */ /* the glows drift slowly: made again every fourth frame (each bake is a switch of the GPU's target, costly on these chips) */
+#ifdef SB_PHONE
+  if (ambTFresh && FRAME % 12 && (ambA.v > 0.999f || ambA.v < 0.001f)) return; /* a phone: every twelfth frame (the glows' drift is tens of seconds; every fourth was a GPU target switch thirty times a second on a still Settings page) */
+#else
+  if (ambTFresh && FRAME % 4 && (ambA.v > 0.999f || ambA.v < 0.001f)) return;
+#endif /* (while they fade in or out: every frame, the cards' glass follows the fade instead of stepping behind it) */ /* the glows drift slowly: made again every fourth frame (each bake is a switch of the GPU's target, costly on these chips) */
   if (!ambTOk) return; gfx_target_begin(&ambT, PAGE | 0xff000000u); if (welcome_is_open()) login_backdrop_draw(); else orbs_draw(orbs_app(), ambA.v); gfx_target_end(); /* (the guide has the sign-in's glows) */ ambTFresh = 1;
 }
 unsigned int app_ambient_glass_tex(void) { return ambTOk > 0 && ambTFresh ? ambT.tex : 0; }
