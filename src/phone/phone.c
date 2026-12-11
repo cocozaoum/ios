@@ -199,8 +199,8 @@ static void finger_in(const SDL_Event *e) { { extern void app_touch(void); app_t
     F.lx = x; F.ly = y; F.lt = now; return; }
   if (e->type == SDL_FINGERUP) { F.down = 0;
     if (F.drag == 8) { int i = strip_at(SCR), j = tabDx < 0 ? i + 1 : i - 1; tween_set(&tabT, tabDx);
-      if (j >= 0 && j < 4 && (fabsf(tabDx) > SB_W * 0.3f || (fabsf(tabVel) > 900 && (tabVel < 0) == (tabDx < 0)))) { tabTo = STRIP[j]; tabGoing = 1; tween_to(&tabT, tabDx < 0 ? -SB_W : SB_W, 0.24f, EASE_OUT); }
-      else { tabTo = -1; tabGoing = 1; tween_to(&tabT, 0, 0.28f, EASE_WEB); } return; } /* far enough or flung: the next page; else back in place */
+      if (j >= 0 && j < 4 && (fabsf(tabDx) > SB_W * 0.3f || (fabsf(tabVel) > 900 && (tabVel < 0) == (tabDx < 0)))) { tabTo = STRIP[j]; tabGoing = 1; tween_to(&tabT, tabDx < 0 ? -SB_W : SB_W, 0.30f, EASE_ROW); }
+      else { tabTo = -1; tabGoing = 1; tween_to(&tabT, 0, 0.30f, EASE_CSS_EASEOUT); } return; } /* far enough or flung: the next page; else back in place */
     if (F.drag == 7) { tween_set(&backT, backK); if (backK > 0.28f || (backVel > 1.1f && backK > 0.05f)) { backGoing = 1; accent_scope(NULL, NULL, NULL); /* the page it goes back to has its own colour: it starts fading in now, not after */ tween_set(&backGo, 0); tween_to(&backGo, 1, 0.26f, EASE_WEB); } else tween_to(&backT, 0, 0.3f, EASE_WEB); return; } /* far enough or flung: into where it came from; else it settles back */ /* far enough or flung: gone; else back in place */
     if (F.caught) { F.caught->drag = 0; F.caught = NULL; if (!F.drag) { F.pressed = 0; return; } } /* a touch that only stopped a moving list: nothing under it is pressed */
     if (F.s) { hist_add(F.axis ? y : x, now); F.s->drag = 0; F.s->vel = -hist_vel(now);
@@ -276,8 +276,8 @@ static void host_draw(void) { const PhSheet *s = sheet ? sheet : closing; sheetS
 static int host_origin(float *x, float *y) { *x = SB_W / 2; *y = SB_H; return 1; }
 static Screen sheetHost = { NULL, NULL, host_key, host_tick, host_draw, NULL, NULL, NULL, host_origin, NULL };
 void ph_sheet_open(const PhSheet *s) { if (F.down) ph_press_cancel(); if (app_overlay && app_overlay != &sheetHost) return;
-  if (!sheet && closing && closing != s && sheetA.v > 0.001f) { queued = s; return; } /* another sheet still going: this one rises after it */ queued = NULL; closing = NULL; sheet = s; app_overlay = &sheetHost; anc = ancNext; if (frameNo - ancNext.at > 1) anc.on = 0; ancNext.on = 0; memset(&pull, 0, sizeof pull); pull.free = 1; tween_to(&sheetA, 1, 0.34f, EASE_WEB); phone_keyboard(0); }
-void ph_sheet_close(void) { if (!sheet) { queued = NULL; return; } closing = sheet; sheet = NULL; pull.drag = 0; pull.vel = 0; tween_to(&sheetA, 0, 0.24f, EASE_CSS_EASE); }
+  if (!sheet && closing && closing != s && sheetA.v > 0.001f) { queued = s; return; } /* another sheet still going: this one rises after it */ queued = NULL; closing = NULL; sheet = s; app_overlay = &sheetHost; anc = ancNext; if (frameNo - ancNext.at > 1) anc.on = 0; ancNext.on = 0; memset(&pull, 0, sizeof pull); pull.free = 1; tween_to(&sheetA, 1, 0.36f, EASE_ROW); phone_keyboard(0); }
+void ph_sheet_close(void) { if (!sheet) { queued = NULL; return; } closing = sheet; sheet = NULL; pull.drag = 0; pull.vel = 0; tween_to(&sheetA, 0, 0.28f, EASE_CSS_EASEOUT); }
 int ph_sheet_on(void) { return sheet != NULL || queued != NULL; }
 static void dim_act(int a, int b) { (void)a; (void)b; ph_sheet_close(); }
 static void glass_grab(float top); static void lglass(float x, float y, float w, float h, float r, uint32_t tint); static void lglass_old(float x, float y, float w, float h, float r, uint32_t tint); static void glass_uv(float x, float y, float w, float h, float *u0, float *v0, float *u1, float *v1);
