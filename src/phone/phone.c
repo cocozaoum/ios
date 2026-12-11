@@ -421,13 +421,26 @@ static float top_room(void) { if (!ph_tablet() || SCR == SCR_LOGIN || !app_splas
    tint, a bright rim, light from the top and a soft shadow, so what scrolls under the bar shows through it. */
 static int needGm; /* the next grab is for liquid glass (the bar, a bubble): its sharp backdrop too (full size, heavy: only then) */
 static GLuint grabTex, picTex; static int grabW, grabH; static GfxTarget gmA[2], gmS[2], *gm = gmA; static int gmOk; /* gm: the page under the bar lightly blurred (the liquid glass's backdrop, 6 px) */ /* picTex: the player's glass (glassOk 2) */ static GfxTarget gbA[2], gbP[2], gbS[2], *gb = gbA; static float sgTop, sgH, sgY = -1; static double sgAt = -9; static int sgOk; /* gbS: the page under a sheet at rest, blurred and kept (as Settings' gbP) */ static float pgTop, pgH; static double pgAt = -9; static int pgOk; /* gbP: the page under Settings' cards, blurred and kept (gb points at it while it is made) */ static float glassTop, glassH; static int glassOk;
+static GfxTarget gbT[2], gmT[2]; static float tgTop, tgH, tgBandH, tgW; static double tgAt = -9; static int tgOk, tgSeenFrame = -100; /* gbT/gmT: the top strip's own copy, kept like Settings' gbP (the bar overwrites gbA/gmA after the pills are drawn, so a throttled top needs buffers of its own) */
+static double barAt = -9; static float barT = 1e9f, barB = -1e9f; static int barSeenFrame = -100; /* the bar band's last grab, at file scope so the budget below can see when it is due */
+static int grabFrame = -1; /* the frame that last paid for a glass grab (copy and blur chains) */
+/* one glass grab a frame, across the bar band, the top strip and the page: below ~33 a second every 0.03 s throttle
+   fires every frame, and three copies with their blur chains in one frame kept Settings at 19-25 fps, each slow frame
+   making the next grab due at once. Drawn page, then top, then bar, so the lower priorities keep the slot free when a
+   higher one is due later in the same frame (bar, then top, then page); a grab that loses reuses its kept copy and
+   stays due (its time is not stamped). A first grab, with no copy kept yet, always goes. frameNo (phone_tick, once
+   a frame before drawing) is the boundary: no reset to forget */
+static int grab_claim(int prio, int haveCache) { if (!haveCache) { grabFrame = frameNo; return 1; } if (grabFrame == frameNo) return 0; double now = app_now();
+  if (prio > 0 && frameNo - barSeenFrame <= 1 && barAt >= 0 && now - barAt > 0.03) return 0; /* the bar is due when its turn comes */
+  if (prio > 1 && frameNo - tgSeenFrame <= 1 && tgOk && now - tgAt > 0.03) return 0; /* the top strip is due when its turn comes */
+  grabFrame = frameNo; return 1; }
 static void glass_band(float top, float bottom);
 static void glass_grab(float top) { int c = colOn; col_off(); glass_band(top, SB_H); if (c) col_on(); } /* (the whole screen, a column on or not) */
 /* the page under a sheet, blurred for its card: fresh while the sheet moves (rising, pulled, going); at rest kept and
    blurred again a few times a second (a copy of the screen and six blur passes every frame, ~6 ms: the sheets ran
    under the screen's rate). Its own buffers: a sheet over Settings keeps Settings' copy as it is */
 static void sheet_glass(float top, int moving) { extern int gfx_in_target(void); if (phGhost || gfx_in_target()) return; double now = app_now(); extern int player_shown(void);
-  if (moving || !sgOk || fabsf(top - sgY) > 0.5f || now - sgAt > 0.12 || player_shown()) { gb = gbS; glass_grab(top); gb = gbA; sgOk = glassOk == 1; sgAt = now; sgTop = glassTop; sgH = glassH; sgY = top; } /* (over a film: the picture moves under it, fresh each frame) */
+  if (moving || !sgOk || fabsf(top - sgY) > 0.5f || now - sgAt > 0.12 || player_shown()) { int ng = needGm, gl = gmLight; needGm = 0; gmLight = 0; gb = gbS; glass_grab(top); gb = gbA; needGm = ng; gmLight = gl; sgOk = glassOk == 1; sgAt = now; sgTop = glassTop; sgH = glassH; sgY = top; } /* (never the sharp backdrop: only the bar's and the top's grabs make it, for their own bands) */ /* (over a film: the picture moves under it, fresh each frame) */
   if (sgOk) { glassTop = sgTop; glassH = sgH; glassOk = 4; } }
 double ph_grab_ms; /* (development: the glass's copy and blurs, read by the slow-frame log) */
 static void glass_band_(float top, float bottom);
@@ -594,23 +607,23 @@ int ph_liquid_pic(float x, float y, float w, float h, float r, float press) {
 void ph_liquid_bubble(float x, float y, float w, float h, float r, float press) { if (glassOk == 1 && gmOk) { float u0, v0, u1, v1; glass_uv(x, y, w, h, &u0, &v0, &u1, &v1); gfx_shadow(x, y + 18, w, h, r, 50, BLACK_A(80)); gfx_liquid_lens(gm[0].tex, gb[0].tex, x, y, w, h, r, 60 * 1.75f, press, u0, v0, u1, v1); } else { gfx_shadow(x, y + 18, w, h, r, 50, BLACK_A(80)); gfx_rrect(x, y, w, h, r, WHITE_A(40)); gfx_ring(x, y, w, h, r, 1.5f, WHITE_A(90)); } }
 
 void ph_glass(float x, float y, float w, float h, float r, uint32_t tint) { lglass_old(x, y, w, h, r, tint); } /* (pages' glass: the plain one) */
-void ph_glass_grab(void) { glass_grab(0); }
+void ph_glass_grab(void) { gb = gbA; gm = gmA; glass_grab(0); }
 /* the page under the cards, when it is only the page's slow glows (Settings at rest): blurred into its own copy a few
    times a second, not every frame (a copy of the screen and six blur passes, ~6 ms: Settings ran at 30 a second).
    fresh: something under the cards moves now (a page sliding in or out): blurred at most every 0.03 s while it moves (a 0.32 s slide: ~10 grabs, not ~30), the copy staying fresh enough for the cards */
-void ph_glass_grab_page(int fresh) { extern int gfx_in_target(void); if (phGhost || gfx_in_target()) return; double now = app_now(); (void)fresh; /* fresh asks for a grab; the 0.03 s throttle decides when one happens */
-  if (!pgOk || pgH != SB_H || now - pgAt > 0.03) { gb = gbP; glass_grab(0); gb = gbA; pgOk = glassOk == 1; pgAt = now; pgTop = glassTop; pgH = glassH; }
+void ph_glass_grab_page(int fresh) { extern int gfx_in_target(void); if (phGhost || gfx_in_target()) return; double now = app_now();
+  if ((!pgOk || pgH != SB_H || now - pgAt > (fresh ? 0.03 : 0.12)) && grab_claim(2, pgOk)) { int ng = needGm, gl = gmLight; needGm = 0; gmLight = 0; gb = gbP; glass_grab(0); gb = gbA; needGm = ng; gmLight = gl; pgOk = glassOk == 1; pgAt = now; pgTop = glassTop; pgH = glassH; } /* (fresh: a page sliding, 0.03 s; at rest the glows barely move, 0.12 s as first written. Never the sharp backdrop: the bar's pending needGm once made this full-screen copy pay for it too) */
   if (pgOk) { glassTop = pgTop; glassH = pgH; glassOk = 3; } }
 /* the page under a menu that opened over it: blurred while it opens, then kept as it was (refreshed under a still
    menu, what moved behind showed through the frost as a flicker) */
 void ph_glass_grab_still(int fresh) { extern int gfx_in_target(void); if (phGhost || gfx_in_target()) return;
-  if (fresh || !pgOk || pgH != SB_H) { gb = gbP; glass_grab(0); gb = gbA; pgOk = glassOk == 1; pgAt = app_now(); pgTop = glassTop; pgH = glassH; }
+  if (fresh || !pgOk || pgH != SB_H) { int ng = needGm, gl = gmLight; needGm = 0; gmLight = 0; gb = gbP; glass_grab(0); gb = gbA; needGm = ng; gmLight = gl; pgOk = glassOk == 1; pgAt = app_now(); pgTop = glassTop; pgH = glassH; }
   if (pgOk) { glassTop = pgTop; glassH = pgH; glassOk = 3; } }
 /* a hold that opened something under the finger: that finger's lift picks nothing there (only a new touch does) */
 static double holdPress = -1;
 void ph_hold_mark(void) { holdPress = ph_last_press(); }
 int ph_hold_finger(void) { return holdPress >= 0 && ph_last_press() == holdPress; }
-void ph_glass_grab_liquid(void) { needGm = 1; glass_grab(0); }
+void ph_glass_grab_liquid(void) { gb = gbA; gm = gmA; needGm = 1; glass_grab(0); }
 /* a sheet's card of liquid glass (cast, the remote, a stream's card): fresh while it moves or over a film; at rest the
    page under it kept, blurred again a few times a second (grabbed and blurred twice every frame, it ran the cast sheet
    at 68 a second on a 120 Hz phone). Its own buffers, swapped in for the drawing only */
@@ -730,7 +743,7 @@ static int barLate; /* a tablet searching: the bar drawn over the search layer, 
 void phone_bar_draw_late(void) { barLate = 1; phone_bar_draw(); barLate = 0; }
 void phone_bar_draw(void) { extern int ph_search_shown(void); if (ph_tablet() && !barLate && ph_search_shown()) return; extern float ph_live_full(void); float lf = SCR == SCR_LIVE ? ph_live_full() : 0; if (lf > 0.98f) return; if (lf > 0.002f) gfx_opacity_push(1 - lf); barDrawing = 1; bar_draw_in(); barDrawing = 0; if (lf > 0.002f) gfx_opacity_pop(); } /* (All channels' preview filling the screen: the bar fades with the page) */
 static void bar_draw_in(void) {
-  extern int ph_search_on(void); if (SCR == SCR_LOGIN || !app_splash_done || player_shown()) { CX.seen = 0; side_reset(); return; }
+  extern int ph_search_on(void); if (SCR == SCR_LOGIN || !app_splash_done || player_shown()) { CX.seen = 0; side_reset(); return; } barSeenFrame = frameNo;
   int tb = ph_tablet(); if (!tb) side_reset(); /* (a phone, or a window made narrow: no sidebar, never left out) */
   float cy = bar_cy(), r = 44; /* the bar's middle line: 88 tall, 18 above the gesture bar (a tablet: at the top) */
   float barW = bar_w(), barX = SB_W / 2 - barW / 2; /* sideways or on a tablet: the bar keeps a phone's width, in the middle */
@@ -740,9 +753,9 @@ static void bar_draw_in(void) {
   float rowR = CX.seen && CX.n && CX.show.to > 0.5f && !cx_beside(&CX) ? 24 + 72 : 0, miniY = tb ? cy + r + 12 : cy - r - 12 - 106; /* (the mini player: right over the bar; the page's row of choices over it; a tablet: under them) */
   if (tb) { barTop = 0; barBot = cy + r + rowR + phMiniH + 8; } else { barTop = cy - r - rowR - phMiniH - 8; barBot = 1e9f; } /* the bar, its row of choices and the mini player: what is under them is never pressed */
   needGm = 1; { /* the bar's glass, like Settings' and the sheets': a copy a few times a second, not every frame (the band's copy and blurs every frame cost the scroll its rate); at most every 0.03 s, and at once when the band itself moves (the mini player, the row of choices, a bubble flying) */
-    static double barAt = -9; static float barT = 1e9f, barB = -1e9f; double now = app_now();
+    double now = app_now();
     float t = tb ? 0 : (flyT.on ? 0 : cy - r - 24 - 72 - phMiniH - 24), b = tb ? (flyT.on ? SB_H : cy + r + 14 + 72 + phMiniH + 24) : SB_H;
-    if (barAt < 0 || now - barAt > 0.03 || t != barT || b != barB) { if (tb) glass_band(t, b); else glass_grab(t); barAt = now; barT = t; barB = b; } } /* the page under the bar and its row of choices, before anything is drawn over it (a bubble flying: the whole page, for its glass all the way) */
+    if ((barAt < 0 || now - barAt > 0.03 || t != barT || b != barB) && grab_claim(0, barAt >= 0)) { gb = gbA; gm = gmA; if (tb) glass_band(t, b); else glass_grab(t); barAt = now; barT = t; barB = b; } } /* (one grab a frame: deferred, the kept copy shows and the band stays due) */ /* the page under the bar and its row of choices, before anything is drawn over it (a bubble flying: the whole page, for its glass all the way) */
   { void pplat_tilt(float *x, float *y); float tx, ty; pplat_tilt(&tx, &ty); static float lx, ly; float wx = tx * 35, wy = ty * 35; lx += (wx - lx) * clampf(phDt * 6, 0, 1); ly += (wy - ly) * clampf(phDt * 6, 0, 1); gfx_liquid_light(lx, ly); } /* the light moves as the phone tilts */
   if (tb) { float hb = fmaxf(cy + r + rowR + phMiniH, INS_T - 10); gfx_rrect_v(0, 0, SB_W, hb, 0, col_alpha(PAGE | 0xff000000u, 0.6f), col_alpha(PAGE | 0xff000000u, 0.38f)); gfx_rrect_v(0, hb, SB_W, 64, 0, col_alpha(PAGE | 0xff000000u, 0.38f), col_alpha(PAGE | 0xff000000u, 0)); } /* (a tablet: the shade reaches under its row of choices and the mini player too, as iPadOS's scroll edge: posters and words no longer show sharp between the pills) */ else gfx_rrect_v(0, cy - 40, SB_W, SB_H - cy + 40, 0, col_alpha(PAGE | 0xff000000u, 0), col_alpha(PAGE | 0xff000000u, 0.5f)); /* a little shade under the bar (over it at the top) */
   /* the row of choices */
@@ -905,11 +918,14 @@ int ph_island_title(void) { return pplat_top_island() && SB_H > SB_W && !ph_tabl
 void phone_top_glass(float h, float k) {
   /* an iPhone with a Dynamic Island: nothing on top, the page runs up under it (the user's call, 2026-11-19); only what is
      under the top is grabbed, for the names' pills. Elsewhere (2026-11-20, the user's later call): no blur on top either, a faint shade behind the clock */
-  if (pplat_top_island()) { if (k > 0.01f) { needGm = 1; gmLight = 1; int c = colOn; col_off(); glass_band(0, h + 104); if (c) col_on(); } return; }
-  /* no blur drawn on top (the user's call, 2026-11-20): only the page under the top's pills grabbed, for their liquid
-     glass, and a faint shade behind the clock so it reads on any picture */
-  if (k <= 0.01f) return; needGm = 1; gmLight = 1; { int c = colOn; col_off(); glass_band(0, h + 104); if (c) col_on(); } /* (a pane: the whole screen's band, as its glass reads it) */ /* (the strip only as tall as the pills reach; its sharp backdrop light: half the pixels, two passes (the bar's full one here cost 5-8 frames a second)) */
-  gfx_rrect_v(0, 0, SB_W, INS_T + 30, 0, BLACK_A((int)(60 * k)), BLACK_A(0)); }
+  if (k <= 0.01f) return; tgSeenFrame = frameNo;
+  /* the strip under the top's pills, kept in its own buffers and grabbed at most every 0.03 s, like the bar's band
+     (grabbed every frame, it was the one unthrottled copy left: with the page's and the bar's, Settings paid three
+     copies and their blurs a frame). The pills still draw every frame, from the kept copy */
+  { extern int gfx_in_target(void); if (!phGhost && !gfx_in_target()) { double now = app_now();
+      if ((!tgOk || h != tgBandH || SB_W != tgW || now - tgAt > 0.03) && grab_claim(1, tgOk)) { gb = gbT; gm = gmT; needGm = 1; gmLight = 1; int c = colOn; col_off(); glass_band(0, h + 104); if (c) col_on(); tgOk = glassOk == 1 && gmOk; tgTop = glassTop; tgH = glassH; tgBandH = h; tgW = SB_W; tgAt = now; }
+      if (tgOk) { gb = gbT; gm = gmT; glassTop = tgTop; glassH = tgH; glassOk = 1; gmOk = 1; } } } /* (a pane: the whole screen's band, as its glass reads it) */ /* (the strip only as tall as the pills reach; its sharp backdrop light: half the pixels, two passes (the bar's full one here cost 5-8 frames a second)) */
+  if (!pplat_top_island()) gfx_rrect_v(0, 0, SB_W, INS_T + 30, 0, BLACK_A((int)(60 * k)), BLACK_A(0)); } /* (no blur drawn on top, the user's call 2026-11-20: a faint shade behind the clock so it reads on any picture) */
 
 /* ---- a mouse or a trackpad: the pointer (an iPad with a Magic Keyboard or a mouse, an iPhone with one, the Mac
    preview). Over a page it lights what it is over (a lift and a little light, never a glow: ph_hover); a click is a
