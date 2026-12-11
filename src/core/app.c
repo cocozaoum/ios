@@ -118,7 +118,14 @@ void app_rtl_hold(int on) { rtlHeld = on; }
 int app_mirror_key(int k) { if (!i18n_rtl()) return k; return k == K_LEFT ? K_RIGHT : k == K_RIGHT ? K_LEFT : k; }
 int app_is_board(Scr s) { return s == SCR_HOME || s == SCR_DISC || s == SCR_LIB; }
 static int xinLib; /* the Library's entrance runs 0.42 s on the page's main curve; the others 0.3 s ease-out */
-float app_screen_alpha(void) { return xin.on ? ease_apply(EASE_CSS_EASEOUT, timer_x(&xin)) : 1; } /* an even ease-out: the front-loaded curves read as a pop */
+#ifdef SB_PHONE
+#define XIN_EASE EASE_ROW /* entering: the long native-feeling settle */
+#define XOUT_EASE EASE_CSS_EASEOUT /* leaving: a plain ease-out */
+#else
+#define XIN_EASE EASE_CSS_EASEOUT
+#define XOUT_EASE EASE_CSS_EASEIN
+#endif
+float app_screen_alpha(void) { return xin.on ? ease_apply(XIN_EASE, timer_x(&xin)) : 1; } /* an even ease-out: the front-loaded curves read as a pop */
 static int scr_origin(float *x, float *y) { if (screens[SCR] && screens[SCR]->origin && screens[SCR]->origin(x, y)) return 1; *x = SB_W / 2; *y = SB_H / 2; return 0; }
 static void nav_slide(int dir) { navf.kind = NAV_SLIDE; navf.dx = dir * (i18n_rtl() ? -1 : 1); } /* the bar is mirrored in RTL: so is the side */
 void app_quit(void) { if (!quitting) fprintf(stderr, "[exit] app_quit\n"); quitting = 1; }
@@ -933,7 +940,7 @@ void app_go(Scr s, const void *params, int noStack) {
   Scr old = SCR;
   if ((s == SCR_SET || s == SCR_SEARCH) && old != SCR_SET && old != SCR_SEARCH && old != SCR_LOGIN) { colorFrom = old; colorFromSet = 1; } /* where Settings / Search were opened from */
 #ifdef SB_PHONE
-  xoutT.on = 0; if (old != s && app_splash_done && navf.kind == NAV_BACKZ && screens[old] && screens[old]->out) { xoutScr = old; timer_start(&xoutT, 0.3f); }
+  xoutT.on = 0; if (old != s && app_splash_done && navf.kind == NAV_BACKZ && screens[old] && screens[old]->out) { xoutScr = old; timer_start(&xoutT, 0.35f); }
 #else
   xoutT.on = 0; if (old != s && app_splash_done && navf.kind == NAV_BACKZ && screens[old] && screens[old]->out) { xoutScr = old; timer_start(&xoutT, XOUT_DUR); }
 #endif
@@ -967,7 +974,7 @@ void app_go(Scr s, const void *params, int noStack) {
   if (getenv("SB_NAVLOG")) fprintf(stderr, "[nav] %d -> %d xf %d shared %d splash %d at %.3f\n", old, s, xf, shared, app_splash_done, NOW);
 #ifdef SB_PHONE
   int swiped = phoneSwipeBack; if (phoneSwipeBack) { phoneSwipeBack = 0; xf = 0; xoutT.on = 0; xmvT.on = 0; xin.on = 0; } /* swiped away: the page under it is already in place */
-  if (xf) { xinLib = 0; timer_start(&xin, 0.3f); xmv = navf; timer_start(&xmvT, 0.3f); }
+  if (xf) { xinLib = 0; timer_start(&xin, 0.35f); xmv = navf; timer_start(&xmvT, 0.35f); }
 #else
   if (xf) { xinLib = s == SCR_LIB; timer_start(&xin, s == SCR_LIB ? 0.45f : 0.38f); xmv = navf; if (xmv.kind) timer_start(&xmvT, xmv.kind == NAV_SLIDE ? 0.45f : 0.4f); else xmvT.on = 0; }
 #endif
@@ -1462,9 +1469,9 @@ static void page_draw(void) {
   if (tdx != 0) { if (tnb >= 0 && screens[tnb] && screens[tnb]->draw) { extern int phGhost; int hn = hit_count(); sx_ghost(1); phGhost = 1; Scr was = SCR; SCR = (Scr)tnb; { uint32_t d[4]; memcpy(d, accent_dynamic() ? ACC_DEFAULT : fixed_accent(), sizeof d); app_accent_want(d); } /* (what a page that names no title wears) */ gfx_offset_push(tdx < 0 ? tdx + SB_W : tdx - SB_W, 0); gfx_rect(0, 0, SB_W, SB_H, PAGE | 0xff000000u); if (tnb == SCR_SET) { void app_ambient_neighbor(float dx); gfx_offset_pop(); app_ambient_neighbor(tdx < 0 ? tdx + SB_W : tdx - SB_W); gfx_offset_push(tdx < 0 ? tdx + SB_W : tdx - SB_W, 0);
           extern int phGhostGlass; void ph_glass_grab(void); phGhost = 0; ph_glass_grab(); phGhost = 1; { int ph_glass_full(void); phGhostGlass = ph_glass_full(); } } /* Settings swiped in: its glass from its own background (grabbed here, before it is drawn), as it will be once there: no change in brightness as it lands */ screens[tnb]->draw(); gfx_offset_pop(); SCR = was; phGhost = 0; accent_swipe(clampf(fabsf(tdx) / SB_W, 0, 1)); accent_tick(0); { extern int phGhostGlass; phGhostGlass = 0; } sx_ghost(0); hit_trim(hn); } gfx_offset_push(tdx, 0); gfx_clip_push(0, 0, SB_W, SB_H); gfx_rect(0, 0, SB_W, SB_H, PAGE | 0xff000000u); } /* (the page in its own room: its rows running off its side never cover the page coming in) */ /* swiping between the pages: the next one beside this one */
 #endif
-  if (screens[SCR] && screens[SCR]->draw && (!skip || !strstr(skip, "screen"))) { float a = app_screen_alpha(); if (xoutT.on) a *= ease_apply(EASE_CSS_EASEIN, timer_x(&xoutT)); /* under a page leaving by Back: it comes up as that one goes, never both at once */ if (a < 1) gfx_opacity_push(a);
+  if (screens[SCR] && screens[SCR]->draw && (!skip || !strstr(skip, "screen"))) { float a = app_screen_alpha(); if (xoutT.on) a *= ease_apply(XOUT_EASE, timer_x(&xoutT)); /* under a page leaving by Back: it comes up as that one goes, never both at once */ if (a < 1) gfx_opacity_push(a);
     int mv = xmvT.on && xmv.kind && !sx_flying(); /* the hand-over's move: the incoming screen as a whole, one transform (not while a logo flies across: its landing spot must hold still, or it dips and comes back) */
-    if (mv) { float k = ease_apply(EASE_CSS_EASEOUT, timer_x(&xmvT));
+    if (mv) { float k = ease_apply(XIN_EASE, timer_x(&xmvT));
 #ifdef SB_PHONE
       if (xmv.kind == NAV_SLIDE) gfx_offset_push(160 * xmv.dx * (1 - k), 0);
 #else
