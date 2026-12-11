@@ -32,8 +32,7 @@ unsigned long plat_luna_subscribe(const char *uri, const char *payload, PlatLuna
   return id;
 }
 void plat_luna_cancel(unsigned long handle) { if (handle && handle == job.id) { job.id = 0; leftAt = 0; } }
-void plat_luna_pump(void) { /* (called once a frame by the app's tick: the frames are kept to the screen's refresh here) */
-  extern void ios_frame_pace(void); ios_frame_pace();
+void plat_luna_pump(void) { /* (called once a frame by the app's tick; the frames are kept to the screen's refresh at the frame's start, in the main loop) */
   if (!job.id) return;
   for (int i = 0; i < 4 && job.id; i++) { char b[160]; pthread_mutex_lock(&mu); int has = na > 0; if (has) { snprintf(b, sizeof b, "%s", answers[0]); memmove(answers[0], answers[1], sizeof answers[0] * 3); na--; } pthread_mutex_unlock(&mu);
     if (!has) break; if (job.cb) job.cb(b, job.ud); }
