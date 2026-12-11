@@ -492,7 +492,7 @@ static pthread_mutex_t vsMu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t v
 @implementation SBVsync
 - (void)tick:(CADisplayLink *)l { (void)l; pthread_mutex_lock(&vsMu); vsCount++; pthread_cond_broadcast(&vsCv); pthread_mutex_unlock(&vsMu); }
 - (void)run { @autoreleasepool { CADisplayLink *l = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
-    if (@available(iOS 15.0, *)) { NSInteger hz = UIScreen.mainScreen.maximumFramesPerSecond; if (hz > 60) l.preferredFrameRateRange = CAFrameRateRangeMake(80, (float)hz, (float)hz); }
+    if (@available(iOS 15.0, *)) { NSInteger hz = UIScreen.mainScreen.maximumFramesPerSecond; if (hz > 60) l.preferredFrameRateRange = CAFrameRateRangeMake((float)hz, (float)hz, (float)hz); /* the panel rate, fixed: no adaptive dip mid-motion (the system may still override) */ }
     else if (@available(iOS 10.0, *)) l.preferredFramesPerSecond = 0; /* (the screen's own) */
     [l addToRunLoop:NSRunLoop.currentRunLoop forMode:NSRunLoopCommonModes]; vsOn = 1;
     for (;;) @autoreleasepool { [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:NSDate.distantFuture]; } } }
