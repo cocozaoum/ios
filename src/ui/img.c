@@ -418,11 +418,25 @@ void img_pump(void) {
   long sent = 0;
   /* a poster (540 KB) goes up whole in a frame (about 5 ms on the TV) instead of in two halves, and with the remote at
      rest about two can (a bigger burst made the next move stutter on a 2-core 1 GB box): up to ~90 a second, not 24 */
-  extern float app_idle(void); long BUD = app_idle() > 0.4f ? UP_BUDGET * 5 / 2 : UP_BUDGET;
-  if (upCur) { if (!upCur->wantTex) { gfx_tex_recycle(upCur->upTex, upCur->pw, upCur->ph, upCur->pch, 1); upCur->upTex = 0; free(upCur->px); upCur->px = NULL; upCur->state = 0; upCur = NULL; } else { sent += up_band(upCur, upCur->urgent ? UP_URGENT : UP_BUDGET); if (upCur) return; } }
+  extern float app_idle(void);
+#ifdef SB_PHONE
+  extern int ph_content_moving(void); int moving = ph_content_moving(); /* a 120 Hz phone's frame is 8.3 ms: while anything scrolls or animates, uploads take ~128 KB and ~3 ms of it, not the TV's share (the Library's scroll fell to ~60 a second under poster uploads); at rest the big budget still lands them fast */
+  long BUD = moving ? 128L * 1024 : app_idle() > 0.4f ? UP_BUDGET * 5 / 2 : UP_BUDGET;
+#else
+  long BUD = app_idle() > 0.4f ? UP_BUDGET * 5 / 2 : UP_BUDGET;
+#endif
+  if (upCur) { if (!upCur->wantTex) { gfx_tex_recycle(upCur->upTex, upCur->pw, upCur->ph, upCur->pch, 1); upCur->upTex = 0; free(upCur->px); upCur->px = NULL; upCur->state = 0; upCur = NULL; } else { long bandBud = upCur->urgent ? UP_URGENT : UP_BUDGET;
+#ifdef SB_PHONE
+      if (moving && !upCur->urgent) bandBud = BUD;
+#endif
+      sent += up_band(upCur, bandBud); if (upCur) return; } }
   Uint64 t0 = SDL_GetPerformanceCounter(); double hz = (double)SDL_GetPerformanceFrequency();
   for (int n = 0; n < 6 && sent < BUD; n++) {
-    if (sent && (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / hz > (BUD > UP_BUDGET ? 8.0 : 6.0)) return; /* first uploads also allocate: time counts too */
+    if (sent && (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / hz > (
+#ifdef SB_PHONE
+      moving ? 3.0 :
+#endif
+      BUD > UP_BUDGET ? 8.0 : 6.0)) return; /* first uploads also allocate: time counts too */
     pthread_mutex_lock(&mu); Img *im = done_pop(); pthread_mutex_unlock(&mu);
     if (!im) return;
     if (im->px && (im->tex || !im->wantTex)) { free(im->px); im->px = NULL; continue; } /* a reload for the colours only, or nobody draws it */
