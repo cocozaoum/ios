@@ -484,13 +484,13 @@ void pplat_tilt(float *x, float *y) { *x = tiltX; *y = tiltY; }
 
 /* ---- the frames kept to the screen's refresh. Showing a frame on iOS does not wait for the screen (as it does on
    Android): the loop would draw 250 frames a second and burn the battery. A display link on a thread of its own counts
-   the screen's refreshes (at its fastest: 120 Hz on a ProMotion screen); once a frame (ios_frame_pace, from the app's
-   tick) the loop waits for the next one. ---- */
-static pthread_mutex_t vsMu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t vsCv = PTHREAD_COND_INITIALIZER; static unsigned long vsCount; static int vsOn;
+   the screen's refreshes (at its fastest: 120 Hz on a ProMotion screen); once a frame, at its start (ios_frame_pace,
+   from the main loop before dt is read), the loop waits until the refresh that frame is due at. ---- */
+static pthread_mutex_t vsMu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t vsCv = PTHREAD_COND_INITIALIZER; static unsigned long vsCount, vsTarget; static double vsTickAt; static int vsOn; /* vsTarget: the refresh the next frame may start at; vsTickAt: when the last refresh came */
 @interface SBVsync : NSObject
 @end
 @implementation SBVsync
-- (void)tick:(CADisplayLink *)l { (void)l; pthread_mutex_lock(&vsMu); vsCount++; pthread_cond_broadcast(&vsCv); pthread_mutex_unlock(&vsMu); }
+- (void)tick:(CADisplayLink *)l { (void)l; pthread_mutex_lock(&vsMu); vsCount++; vsTickAt = CACurrentMediaTime(); pthread_cond_broadcast(&vsCv); pthread_mutex_unlock(&vsMu); }
 - (void)run { @autoreleasepool { CADisplayLink *l = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
     if (@available(iOS 15.0, *)) { NSInteger hz = UIScreen.mainScreen.maximumFramesPerSecond; if (hz > 60) l.preferredFrameRateRange = CAFrameRateRangeMake((float)hz, (float)hz, (float)hz); /* the panel rate, fixed: no adaptive dip mid-motion (the system may still override) */ }
     else if (@available(iOS 10.0, *)) l.preferredFramesPerSecond = 0; /* (the screen's own) */
@@ -510,11 +510,26 @@ void ios_gl_guard(void) {
 void ios_frame_pace(void) {
   ios_beat++; /* (the freeze watch's sign that frames are drawn) */
   ios_gl_guard(); ios_film_tick(); /* (an iPad's film window: what it asked of the app, between two frames) */
-  static double last, period; double now = CACurrentMediaTime(); if (now - last < 0.002) return; /* (asked twice in one frame: once) */
+  static double last, period; double now = CACurrentMediaTime();
   if (period <= 0) { NSInteger hz = UIScreen.mainScreen.maximumFramesPerSecond; period = 1.0 / (hz > 0 ? hz : 60); }
   if (last > 0 && getenv("SB_DYNRES")) draw_scale_watch(now - last, period); /* (off: on a phone tried it bought no speed and each step re-laid the page out mid-use; SB_DYNRES=1 brings it back) */
-  if (vsOn) { pthread_mutex_lock(&vsMu); unsigned long c = vsCount; struct timespec ts; struct timeval tv; gettimeofday(&tv, NULL); long ns = tv.tv_usec * 1000L + 40000000L; /* (40 ms at most: a screen that stopped counting never holds the app) */
-    ts.tv_sec = tv.tv_sec + ns / 1000000000L; ts.tv_nsec = ns % 1000000000L; while (vsCount == c) if (pthread_cond_timedwait(&vsCv, &vsMu, &ts)) break; pthread_mutex_unlock(&vsMu); }
+  /* Wait only while ahead of the refresh this frame is due at (vsTarget), never for a whole extra one: the old
+     wait (for the next tick, whenever the call came) rounded every frame's period up to whole refreshes, so a
+     frame whose work ran a little past one period (9 ms at 120 Hz) was shown two periods after the last, and
+     8.3/16.7 ms periods alternating averaged ~90 fps and juddered. Now a frame that overran by less than half
+     a period starts at once (its picture still reaches the screen at the next refresh, as the compositor's
+     queue holds it), and the frame after it waits for its own refresh: the phase is kept, no period is added.
+     Half a period of grace bounds the catch-up: work far past a refresh still waits for the next one, so the
+     loop never renders faster than the screen for long. Called at the frame's start (main.c), before dt is
+     read, so motion advances by the time between frame starts, the wait included. 40 ms at most, as before: a
+     screen that stopped counting (background, a stopped link) never holds the app */
+  if (vsOn) { pthread_mutex_lock(&vsMu);
+    if (!vsTarget) vsTarget = vsCount + 1; /* (the first frame: due at the next refresh) */
+    if (vsCount < vsTarget || (vsCount >= vsTarget && now - vsTickAt > period * 0.5 && vsTickAt > 0)) {
+      unsigned long want = vsCount + 1; struct timespec ts; struct timeval tv; gettimeofday(&tv, NULL); long ns = tv.tv_usec * 1000L + 40000000L;
+      ts.tv_sec = tv.tv_sec + ns / 1000000000L; ts.tv_nsec = ns % 1000000000L;
+      while (vsCount < want) if (pthread_cond_timedwait(&vsCv, &vsMu, &ts)) break; }
+    vsTarget = vsCount + 1; pthread_mutex_unlock(&vsMu); }
   last = CACurrentMediaTime(); }
 
 /* the app's own first frames are up: the start cover goes (the page's colour and the mark, so no black shows between
