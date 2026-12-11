@@ -1046,14 +1046,15 @@ static int home_play_key(const Item *it) {
 static void home_hold_page(const Item *it) { DetailParams p; memset(&p, 0, sizeof p); p.it = *it; app_go(SCR_DETAIL, &p, 0); }
 /* long-press OK on any card opens its menu; a short tap does its normal action */
 #define HOLD_MS 550
-static struct { int down, menu; Item item; double at; int has; Screen *ov; } okHold; /* ov: held on an overlay's card (All channels) */ static int menuGuard;
+static struct { int down, menu; Item item; double at; int has; Screen *ov; double ringAt; int ringMs; } okHold; /* ov: held on an overlay's card (All channels); ringAt/ringMs: a phone touch hold's own ring clock (0: the usual one) */ static int menuGuard;
 static double cardShakeAt = -10;
 void app_card_shake(void) { cardShakeAt = NOW; }
 float app_card_shake_dx(void) { double t = NOW - cardShakeAt; if (t < 0 || t > 0.42) return 0; double k = 1 - t / 0.42; return (float)(8 * sin(t * 6.2832 * 3.2) * k * k); } /* (three soft swings, dying away) */
 #ifdef SB_PHONE
 void app_hold_skip(void) { if (okHold.down && !okHold.menu) okHold.at = NOW - HOLD_MS / 1000.0 - 0.01; } /* a right-click: the hold's wait already over (its menu now) */
+void app_hold_prime(int remainMs) { if (!okHold.down || okHold.menu || remainMs <= 0 || remainMs >= HOLD_MS) return; okHold.ringAt = NOW; okHold.ringMs = remainMs; okHold.at = NOW - (HOLD_MS - remainMs) / 1000.0; } /* a phone finger already rested still: the menu remainMs from now, its ring filling over just that span (the remote's HOLD_MS untouched) */
 #endif
-float app_hold_progress(void) { if (!okHold.down || okHold.menu) return 0; float x = (float)((NOW - okHold.at) * 1000 - 220) / (HOLD_MS - 220); return x < 0 ? 0 : x > 1 ? 1 : x; }
+float app_hold_progress(void) { if (!okHold.down || okHold.menu) return 0; float x = okHold.ringMs ? (float)((NOW - okHold.ringAt) * 1000) / okHold.ringMs : (float)((NOW - okHold.at) * 1000 - 220) / (HOLD_MS - 220); return x < 0 ? 0 : x > 1 ? 1 : x; }
 static void ok_up(void) {
   menuGuard = 0; int wasDown = okHold.down, menu = okHold.menu, has = okHold.has; Item it = okHold.item; Screen *hov = okHold.ov;
   memset(&okHold, 0, sizeof okHold); okHold.ov = hov;
@@ -1217,7 +1218,7 @@ static void key_dispatch(int k, int repeat) {
   else if (k == K_RED || k == K_GREEN) { int back = SCR == (k == K_RED ? SCR_SET : SCR_SEARCH) && colorFromSet; orbs_pulse(back ? ORB_BACK : k == K_RED ? ORB_RED : ORB_GREEN, back ? 0.8f : 1); } /* (its own page: they breathe out as it leaves) */
   if (app_overlay) { if (k == K_OK && menuGuard) return;
     if (k == K_OK && app_overlay->focused) { const Item *fi = app_overlay->focused(); /* an overlay's card (All channels): held, its menu; a tap, its own OK */
-      if (fi) { if (!okHold.down) { okHold.down = 1; okHold.menu = 0; okHold.item = *fi; okHold.has = 1; okHold.at = NOW; okHold.ov = app_overlay; } return; } }
+      if (fi) { if (!okHold.down) { okHold.down = 1; okHold.menu = 0; okHold.item = *fi; okHold.has = 1; okHold.at = NOW; okHold.ov = app_overlay; okHold.ringMs = 0; } return; } }
     { Screen *o = app_overlay; if (o->key(k) != -1 || app_overlay == o) return; } } /* (-1: an overlay found itself closed and let go; the key goes on to the page under it) */
   if (k == K_BACK) { app_back(); return; }
   if (k == K_EXIT) { app_quit(); return; }
@@ -1232,7 +1233,7 @@ static void key_dispatch(int k, int repeat) {
 #endif
   if (topNav.active) { topnav_key(k); return; }
   if (k == K_OK && screens[SCR] && screens[SCR]->focused) { const Item *fi = screens[SCR]->focused();
-    if (fi) { if (!okHold.down) { okHold.down = 1; okHold.menu = 0; okHold.item = *fi; okHold.has = 1; okHold.at = NOW; okHold.ov = NULL; } return; } }
+    if (fi) { if (!okHold.down) { okHold.down = 1; okHold.menu = 0; okHold.item = *fi; okHold.has = 1; okHold.at = NOW; okHold.ov = NULL; okHold.ringMs = 0; } return; } }
   if (screens[SCR] && screens[SCR]->key) screens[SCR]->key(k);
 }
 void app_text(const char *utf8) { idle_touch(); if (app_overlay && app_overlay->text) app_overlay->text(utf8); else if (screens[SCR] && screens[SCR]->text) screens[SCR]->text(utf8); }
