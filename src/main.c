@@ -352,6 +352,9 @@ int main(int argc, char **argv) {
   vsyncOn = getenv("SB_VSYNC") ? atoi(getenv("SB_VSYNC")) : 0;
 #endif
   SDL_GL_SetSwapInterval(vsyncOn); /* measured on the TV: with vsync the driver blocks a whole extra frame at the first GL call; the loop paces itself instead */
+#ifdef SB_IOS
+  if (!getenv("SB_VSYNC")) SDL_GL_SetSwapInterval(0); /* iOS: ios_frame_pace already waits for the refresh at the frame's start; a vsynced present queue on top of it is a second wait, and the two together rounded frame periods up to whole refreshes. vsyncOn stays 1 so the TV's pace_wait never runs here. SB_VSYNC=1 asks for the old behaviour back */
+#endif
   pace_init();
 #endif
   plat_post_window(win);
@@ -470,6 +473,9 @@ int main(int argc, char **argv) {
 #endif
     }
     if (inBg) continue; /* (just gone out of sight: not one more frame, its surface is already gone) */
+#ifdef SB_IOS
+    { extern void ios_frame_pace(void); ios_frame_pace(); } /* the frame starts at its refresh, and dt below is read after the wait: motion advances by the real time between frame starts. Pacing mid-tick (as before) left the wait out of that frame's dt and into the next one's, so steps alternated short and long even when presents were even */
+#endif
     Uint32 now = SDL_GetTicks(); float dt = (now - last) / 1000.0f, dtReal = dt; last = now; /* (dtReal: behind another app, the time as it went: #69) */
 #ifdef SB_PHONE
     { /* a phone's screen runs at 60, 90 or 120 a second and changes rate by itself: motion takes the real time since
