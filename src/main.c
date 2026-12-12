@@ -571,8 +571,8 @@ int main(int argc, char **argv) {
       nerds_draw(); if (getenv("SB_FONTCARD")) { extern void player_dev_fontcard(int k); player_dev_fontcard(atoi(getenv("SB_FONTCARD"))); } } }
     Uint32 tB = SDL_GetTicks(); static double accTick, accDraw, accEnd, accPump; accTick += tA - tCpu0; accDraw += tB - tA;
 #ifdef SB_PHONE
-    { /* FORK TEST ONLY (exclude from any upstream PR): the fps overlay, always on, in the phone's own layout
-         (the SB_STATS line below sits at TV coordinates, off a phone's screen); fps is a one-second average */
+    if (getenv("SB_STATS")) { /* the fps overlay in the phone's own layout (the line below sits at TV
+         coordinates, off a phone's screen); fps is a one-second average */
       char fs[96]; snprintf(fs, sizeof fs, "%d fps  %d calls  %d quads  %d MB", fps, gfx_draw_calls(), gfx_quads(), img_used_mb());
       gfx_rrect(SB_W - 356, SB_H - 212, 340, 40, 12, BLACK_A(150)); text_draw(fs, SB_W - 32, SB_H - 192, 24, 600, WHITE_A(230), 0, 0, ALIGN_RIGHT); }
 #else
