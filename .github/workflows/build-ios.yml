@@ -61,7 +61,7 @@ jobs:
         if: env.TMDB_API_KEY != '' || env.TRAKT_CLIENT_ID != ''
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-        TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
         run: printf 'TMDB_API_KEY=%s\nTRAKT_CLIENT_ID=%s\n' "$TMDB_API_KEY" "$TRAKT_CLIENT_ID" > ~/origin-build/keys.env
 
       - name: Build dependencies
