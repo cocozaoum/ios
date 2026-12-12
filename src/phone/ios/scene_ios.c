@@ -40,15 +40,19 @@ static int blit_ready(void) {
 /* and now every device: an A13 iPhone on iOS 27.0.1 faulted the same way 40 ms after its offscreen frame began (1.2.1 crash
    92a3c927), the A12X iPad's signature in swapBuffers. Until the cause is known, no device draws offscreen; the first
    frame (drawn to the screen, the glass copied) was clean on all of them. SB_SCENE=1 turns it back on (development) */
-static int old_gpu(void) { const char *r = (const char *)glGetString(GL_RENDERER); if (!r || getenv("SB_SCENE")) return 0;
-  return 1;
-  { extern const char *ios_form(void); if (!strcmp(ios_form(), "tablet")) return 1; }
-  static const char *const OLD[] = { "A7 GPU", "A8 GPU", "A8X GPU", "A9 GPU", "A9X GPU", "A10 GPU", "A10X GPU", "PowerVR" };
-  for (unsigned i = 0; i < sizeof OLD / sizeof OLD[0]; i++) if (strstr(r, OLD[i])) return 1; return 0; }
+/* this fork, as an experiment: the offscreen frame back on, but only on modern iPhones (A16 GPU and later, by the
+   renderer's name as the old list above matched it; never an iPad, which faulted in two generations). The chips that
+   faulted were A10, A12X and A13; a newer chip is a hypothesis to test on the device, not a known-safe fact, and the
+   cause is still unknown. Everything not on the list draws to the screen and copies the glass, as upstream does now.
+   SB_SCENE=1 still forces it on anywhere, SB_NOSCENE=1 still forces it off (the kill switch) */
+static int scene_off(void) { const char *r = (const char *)glGetString(GL_RENDERER); if (getenv("SB_SCENE")) return 0; if (!r) return 1;
+  { extern const char *ios_form(void); if (strcmp(ios_form(), "phone")) return 1; } /* (an iPad: never, whatever its chip) */
+  static const char *const NEW[] = { "A16 GPU", "A17 Pro GPU", "A18 GPU", "A18 Pro GPU", "A19 GPU", "A19 Pro GPU" };
+  for (unsigned i = 0; i < sizeof NEW / sizeof NEW[0]; i++) if (strstr(r, NEW[i])) return 0; return 1; }
 static void scene_fit(SDL_Window *w) {
   int dw = 0, dh = 0; SDL_GL_GetDrawableSize(w, &dw, &dh); if (dw <= 0 || dh <= 0) return;
-  if (!sceneOn && old_gpu()) { if (sdlFbo < 0) { GLint f = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &f); sdlFbo = (int)f; } off = 1; gfx_set_screen_fbo((GLuint)sdlFbo);
-    fprintf(stderr, "[ios] frames drawn to the screen, the glass copied from it (%s; the offscreen frame off on every device)\n", (const char *)glGetString(GL_RENDERER)); return; }
+  if (!sceneOn && scene_off()) { if (sdlFbo < 0) { GLint f = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &f); sdlFbo = (int)f; } off = 1; gfx_set_screen_fbo((GLuint)sdlFbo);
+    fprintf(stderr, "[ios] frames drawn to the screen, the glass copied from it (%s; the offscreen frame only on allowlisted modern iPhones)\n", (const char *)glGetString(GL_RENDERER)); return; }
   if (sceneOn && scene.w == dw && scene.h == dh) return;
   if (sdlFbo < 0) { GLint f = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &f); sdlFbo = (int)f; } /* (SDL's own, bound while the first frame is shown) */
   if (sceneOn) gfx_target_free(&scene); sceneOn = gfx_target_create(&scene, dw, dh) && blit_ready();
