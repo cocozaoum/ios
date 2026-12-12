@@ -58,10 +58,11 @@ jobs:
           ls ~/origin-build/ios/vlckit/MobileVLCKit-binary/MobileVLCKit.xcframework
 
       - name: Keys (optional)
-        if: env.TMDB_API_KEY != ''
+        if: env.TMDB_API_KEY != '' || env.TRAKT_CLIENT_ID != ''
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-        run: printf 'TMDB_API_KEY=%s\n' "$TMDB_API_KEY" > ~/origin-build/keys.env
+        TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+        run: printf 'TMDB_API_KEY=%s\nTRAKT_CLIENT_ID=%s\n' "$TMDB_API_KEY" "$TRAKT_CLIENT_ID" > ~/origin-build/keys.env
 
       - name: Build dependencies
         run: |
